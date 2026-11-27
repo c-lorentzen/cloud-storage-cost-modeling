@@ -115,6 +115,83 @@ def calculate_infrequent_access_cost(
         "total_monthly_cost": total_monthly_cost
     }
 
+def calculate_monthly_projection(month_number, scenario, pricing):
+    """ Calculate monthly storage volumes and costs using composite functions. """
+
+    # Validate the projection period
+    if not 0 <= month_number <= scenario["projection_months"]:
+        raise ValueError("Invalid projection month.")
+
+    # Calculate the projected storage volume
+    storage_volume_gb = calculate_storage_volume(
+        scenario["initial_storage_gb"],
+        scenario["monthly_growth_rate"],
+        month_number
+    )
+
+    # Calculate the monthly cost according to the storage class
+    if pricing["storage_class"] == "Standard":
+
+        storage_cost = calculate_standard_storage_cost(
+            storage_volume_gb,
+            pricing["storage_rate_per_gb_month"],
+            pricing["free_storage_gb_month"]
+        )
+
+        # Calculate retrieval volume and cost
+        retrieval_volume_gb = (
+            storage_volume_gb * scenario["retrieval_rate"]
+        )
+
+        retrieval_cost = (
+            retrieval_volume_gb * pricing["retrieval_rate_per_gb"]
+        )
+
+        # Calculate monthly operation costs
+        class_a_cost = calculate_operation_cost(
+            scenario["class_a_requests"],
+            pricing["free_class_a_requests"],
+            pricing["class_a_rate_per_million"]
+        )
+
+        class_b_cost = calculate_operation_cost(
+            scenario["class_b_requests"],
+            pricing["free_class_b_requests"],
+            pricing["class_b_rate_per_million"]
+        )
+
+        # Calculate the total monthly cost
+        total_monthly_cost = (
+            storage_cost + retrieval_cost + class_a_cost + class_b_cost
+        )
+
+        costs = {
+            "retrieval_volume_gb": retrieval_volume_gb,
+            "storage_cost": storage_cost,
+            "retrieval_cost": retrieval_cost,
+            "class_a_cost": class_a_cost,
+            "class_b_cost": class_b_cost,
+            "total_monthly_cost": total_monthly_cost
+        }
+
+    elif pricing["storage_class"] == "Infrequent Access":
+
+        costs = calculate_infrequent_access_cost(
+            storage_volume_gb,
+            scenario["retrieval_rate"],
+            scenario["class_a_requests"],
+            scenario["class_b_requests"],
+            pricing
+        )
+
+    else:
+        raise ValueError("Invalid storage class.")
+
+    # Include the projected storage volume in the results
+    costs["storage_volume_gb"] = storage_volume_gb
+
+    return costs
+
 def main():
     """ Verify the algebraic functions using selected test values. """
 
@@ -201,6 +278,65 @@ def main():
         print(f"Class A cost: ${costs['class_a_cost']:.2f}")
         print(f"Class B cost: ${costs['class_b_cost']:.2f}")
         print(f"Total cost: ${costs['total_monthly_cost']:.2f}")
+
+    # Verify the composite functions
+    print("\nComposite Functions Verification")
+
+    # Define Standard pricing parameters for verification
+    standard_pricing = {
+        "storage_class": "Standard",
+        "storage_rate_per_gb_month": Decimal("0.015"),
+        "retrieval_rate_per_gb": Decimal("0.000"),
+        "free_storage_gb_month": 10,
+        "class_a_rate_per_million": Decimal("4.50"),
+        "class_b_rate_per_million": Decimal("0.36"),
+        "free_class_a_requests": 1000000,
+        "free_class_b_requests": 10000000
+    }
+
+    # Reuse the Infrequent Access pricing dictionary
+    pricing["storage_class"] = "Infrequent Access"
+
+    # Define the business parameters
+    scenario = {
+        "initial_storage_gb": Decimal("500"),
+        "monthly_growth_rate": Decimal("0.05"),
+        "projection_months": 36,
+        "class_a_requests": 100000,
+        "class_b_requests": 1000000
+    }
+
+    # Define selected months for verification
+    test_months = [0, 12, 24, 31, 36]
+
+    # Verify both storage classes for each retrieval scenario
+    for scenario_name, retrieval_rate in retrieval_scenarios.items():
+
+        scenario["retrieval_rate"] = retrieval_rate
+
+        print(f"\n{scenario_name}")
+
+        for month_number in test_months:
+
+            standard = calculate_monthly_projection(
+                month_number,
+                scenario,
+                standard_pricing
+            )
+
+            infrequent = calculate_monthly_projection(
+                month_number,
+                scenario,
+                pricing
+            )
+
+            # Display the projected storage volume and monthly costs
+            print(
+                f"Month {month_number:2} | "
+                f"Storage: {standard['storage_volume_gb']:,.2f} GB | "
+                f"Standard: ${standard['total_monthly_cost']:.2f} | "
+                f"IA: ${infrequent['total_monthly_cost']:.2f}"
+            )
 
 
 if __name__ == "__main__":
