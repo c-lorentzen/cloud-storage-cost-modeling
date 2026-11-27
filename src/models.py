@@ -15,9 +15,32 @@ def calculate_storage_volume(initial_storage_gb, monthly_growth_rate, month_numb
 
     return storage_volume_gb
 
+def calculate_standard_storage_cost(
+    storage_volume_gb,
+    storage_rate_per_gb_month,
+    free_storage_gb_month
+):
+    """ Calculate the Standard storage cost using a piecewise function. """
+
+    # Validate the storage volume
+    if storage_volume_gb < 0:
+        raise ValueError("Storage volume cannot be negative.")
+
+    # Apply the free storage allowance
+    if storage_volume_gb <= free_storage_gb_month:
+        storage_cost = Decimal("0")
+
+    else:
+        # Calculate the billable storage volume
+        billable_storage_gb = storage_volume_gb - free_storage_gb_month
+
+        # Calculate the monthly storage cost
+        storage_cost = billable_storage_gb * storage_rate_per_gb_month
+
+    return storage_cost
 
 def main():
-    """ Verify the exponential data growth function. """
+    """ Verify the algebraic functions using selected test values. """
 
     # Define test parameters
     initial_storage_gb = Decimal("500")
@@ -36,6 +59,28 @@ def main():
         )
 
         print(f"Month {month_number:2}: {storage_volume_gb:,.4f} GB")
+
+    # Verify the Standard storage cost function
+    print("\nStandard Storage Cost Verification")
+
+    # Define test pricing parameters
+    storage_rate_per_gb_month = Decimal("0.015")
+    free_storage_gb_month = Decimal("10")
+
+    # Define storage volumes for verification
+    test_volumes = [0, 5, 10, 11, 100, 500, 1000, 3000]
+
+    for volume in test_volumes:
+
+        storage_volume_gb = Decimal(volume)
+
+        storage_cost = calculate_standard_storage_cost(
+            storage_volume_gb,
+            storage_rate_per_gb_month,
+            free_storage_gb_month
+        )
+
+        print(f"{storage_volume_gb:>5} GB: ${storage_cost:,.4f}")
 
 
 if __name__ == "__main__":
