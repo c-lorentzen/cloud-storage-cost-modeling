@@ -1,0 +1,4 @@
+scenario_name,initial_storage_gb,monthly_growth_rate,projection_months,retrieval_rate,class_a_requests,class_b_requests
+Low Access,500,0.05,36,0.05,100000,1000000
+Moderate Access,500,0.05,36,0.25,100000,1000000
+High Access,500,0.05,36,0.75,100000,1000000
