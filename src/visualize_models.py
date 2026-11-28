@@ -9,7 +9,8 @@ from models import (
     calculate_standard_storage_cost,
     calculate_infrequent_access_cost,
     calculate_storage_volume,
-    calculate_break_even_volume
+    calculate_break_even_volume,
+    calculate_break_even_time
 )
 
 # Define the directory for generated figures
@@ -517,6 +518,163 @@ def plot_break_even_points(standard_pricing, infrequent_pricing, scenarios):
     plt.show()
     plt.close(fig)
 
+def plot_break_even_times(standard_pricing, infrequent_pricing, scenarios):
+    """ Visualize the logarithmic break-even times. """
+
+    # Sort scenarios by retrieval rate
+    scenarios = sorted(
+        scenarios,
+        key=lambda scenario: scenario["retrieval_rate"]
+    )
+
+    # Retrieve the shared growth parameters
+    initial_storage_gb = scenarios[0]["initial_storage_gb"]
+    monthly_growth_rate = scenarios[0]["monthly_growth_rate"]
+    projection_months = scenarios[0]["projection_months"]
+
+    # Extend the graph beyond the projection period
+    graph_months = 48
+
+    # Generate fractional months for the continuous growth curve
+    months = [
+        Decimal(month) / 10
+        for month in range(graph_months * 10 + 1)
+    ]
+
+    # Calculate the corresponding storage volumes
+    storage_volumes = []
+
+    for month_number in months:
+
+        storage_volume = calculate_storage_volume(
+            initial_storage_gb,
+            monthly_growth_rate,
+            month_number
+        )
+
+        storage_volumes.append(float(storage_volume))
+
+    # Convert months for visualization
+    months = [float(month) for month in months]
+
+    # Identify the end of the projection period
+    projection_index = projection_months * 10
+
+    # Create the figure
+    fig, ax = plt.subplots(figsize=(9, 5))
+
+    # Plot the growth function within the projection period
+    ax.plot(
+        months[:projection_index + 1],
+        storage_volumes[:projection_index + 1],
+        color="steelblue",
+        linewidth=2.5,
+        label="Projected Data Growth"
+    )
+
+    # Plot the theoretical growth beyond the projection period
+    ax.plot(
+        months[projection_index:],
+        storage_volumes[projection_index:],
+        color="steelblue",
+        linestyle="--",
+        linewidth=2,
+        label="Extrapolated Growth"
+    )
+
+    # Highlight the original projection period
+    ax.axvspan(
+        0,
+        projection_months,
+        color="steelblue",
+        alpha=0.05
+    )
+
+    # Mark the end of the projection period
+    ax.axvline(
+        projection_months,
+        color="gray",
+        linestyle="--",
+        label=f"Month {projection_months}"
+    )
+
+    # Define colors for the retrieval scenarios
+    colors = ["seagreen", "darkorange", "firebrick"]
+
+    # Calculate and visualize each break-even time
+    for scenario, color in zip(scenarios, colors):
+
+        break_even_volume = calculate_break_even_volume(
+            scenario,
+            standard_pricing,
+            infrequent_pricing
+        )
+
+        break_even_time, first_cheaper_month = calculate_break_even_time(
+            break_even_volume,
+            initial_storage_gb,
+            monthly_growth_rate
+        )
+
+        # Plot valid break-even points within the graph
+        if break_even_time is not None and 0 <= break_even_time <= graph_months:
+
+            x = float(break_even_time)
+            y = float(break_even_volume)
+
+            # Draw horizontal and vertical reference lines
+            ax.hlines(
+                y, 0, x,
+                color=color,
+                linestyle=":"
+            )
+
+            ax.vlines(
+                x, 0, y,
+                color=color,
+                linestyle=":"
+            )
+
+            # Mark the break-even point
+            ax.scatter(x, y, color=color, zorder=5)
+
+            # Annotate the logarithmic solution
+            ax.annotate(
+                f"{scenario['scenario_name']}\n"
+                f"{break_even_time:.2f} months\n"
+                f"{break_even_volume:,.2f} GB",
+                xy=(x, y),
+                xytext=(-20, 20),
+                textcoords="offset points",
+                ha="right",
+                arrowprops={"arrowstyle": "->", "color": color}
+            )
+
+    # Configure the graph
+    ax.set_title("Logarithmic Break-Even Time Analysis")
+    ax.set_xlabel("Elapsed Months")
+    ax.set_ylabel("Storage Volume (GB)")
+
+    ax.set_xlim(0, graph_months)
+    ax.set_ylim(bottom=0)
+    ax.set_xticks(range(0, graph_months + 1, 6))
+    ax.grid(alpha=0.25)
+    ax.legend(loc="upper left")
+
+    # Adjust the figure layout
+    fig.tight_layout()
+
+    # Save the figure
+    output_file = FIGURES_DIR / "break_even_times.png"
+
+    fig.savefig(output_file, dpi=300, bbox_inches="tight")
+
+    print(f"Figure saved: {output_file}")
+
+    # Display and close the figure
+    plt.show()
+    plt.close(fig)
+
 def main():
     """ Retrieve model parameters and generate mathematical figures. """
 
@@ -575,6 +733,13 @@ def main():
 
     # Generate the algebraic break-even graph
     plot_break_even_points(
+        standard_pricing,
+        infrequent_pricing,
+        scenarios
+    )
+
+    # Generate the logarithmic break-even time graph
+    plot_break_even_times(
         standard_pricing,
         infrequent_pricing,
         scenarios
