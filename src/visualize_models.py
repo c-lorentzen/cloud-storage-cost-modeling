@@ -7,7 +7,8 @@ from database import get_connection, PROJECT_ROOT
 from generate_projections import read_model_inputs
 from models import (
     calculate_standard_storage_cost,
-    calculate_infrequent_access_cost
+    calculate_infrequent_access_cost,
+    calculate_storage_volume
 )
 
 # Define the directory for generated figures
@@ -182,6 +183,101 @@ def plot_infrequent_access_cost(pricing, scenarios):
     plt.show()
     plt.close(fig)
 
+def plot_data_growth(scenarios):
+    """ Generate the exponential data growth visualization. """
+
+    # Retrieve the shared business growth parameters
+    scenario = scenarios[0]
+
+    initial_storage_gb = scenario["initial_storage_gb"]
+    monthly_growth_rate = scenario["monthly_growth_rate"]
+    projection_months = scenario["projection_months"]
+
+    # Verify that all scenarios share the same growth parameters
+    for scenario in scenarios:
+
+        if (
+            scenario["initial_storage_gb"] != initial_storage_gb or
+            scenario["monthly_growth_rate"] != monthly_growth_rate or
+            scenario["projection_months"] != projection_months
+        ):
+            raise ValueError("Business growth parameters are not identical.")
+
+    # Define the monthly projection domain
+    months = list(range(0, projection_months + 1))
+
+    storage_volumes = []
+
+    # Calculate the projected storage volume for each month
+    for month_number in months:
+
+        storage_volume = calculate_storage_volume(
+            initial_storage_gb,
+            monthly_growth_rate,
+            month_number
+        )
+
+        storage_volumes.append(float(storage_volume))
+
+    # Create the figure
+    fig, ax = plt.subplots(figsize=(9, 5))
+
+    # Plot the exponential growth function
+    ax.plot(
+        months,
+        storage_volumes,
+        color="steelblue",
+        linewidth=2.5,
+        label="Projected Data Growth"
+    )
+
+    # Highlight the storage volume at annual intervals
+    selected_months = list(range(0, projection_months + 1, 12))
+
+    for month_number in selected_months:
+
+        storage_volume = storage_volumes[month_number]
+
+        ax.scatter(
+            month_number,
+            storage_volume,
+            color="firebrick",
+            zorder=5
+        )
+
+        # Annotate the selected storage volume
+        ax.annotate(
+            f"{storage_volume:,.2f} GB",
+            xy=(month_number, storage_volume),
+            xytext=(0, 12),
+            textcoords="offset points",
+            ha="center"
+        )
+
+    # Configure the graph
+    ax.set_title("Exponential Data Growth")
+    ax.set_xlabel("Elapsed Months")
+    ax.set_ylabel("Storage Volume (GB)")
+
+    ax.set_xticks(range(0, projection_months + 1, 6))
+    ax.set_ylim(0, max(storage_volumes) * 1.15)
+    ax.grid(alpha=0.25)
+    ax.legend(loc="upper left")
+
+    # Adjust the figure layout
+    fig.tight_layout()
+
+    # Save the figure
+    output_file = FIGURES_DIR / "exponential_data_growth.png"
+
+    fig.savefig(output_file, dpi=300, bbox_inches="tight")
+
+    print(f"Figure saved: {output_file}")
+
+    # Display and close the figure
+    plt.show()
+    plt.close(fig)
+
 def main():
     """ Retrieve model parameters and generate mathematical figures. """
 
@@ -216,6 +312,9 @@ def main():
         infrequent_pricing,
         scenarios
     )
+
+    # Generate the exponential data growth graph
+    plot_data_growth(scenarios)
 
 
 if __name__ == "__main__":
