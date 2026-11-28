@@ -192,6 +192,83 @@ def calculate_monthly_projection(month_number, scenario, pricing):
 
     return costs
 
+def calculate_break_even_volume(
+    scenario,
+    standard_pricing,
+    infrequent_pricing
+):
+    """ Calculate the storage volume where Infrequent Access becomes cheaper. """
+
+    # Get the monthly retrieval rate
+    retrieval_rate = scenario["retrieval_rate"]
+
+    # Calculate the slope of the Standard cost function
+    standard_slope = (
+        standard_pricing["storage_rate_per_gb_month"] +
+        retrieval_rate * standard_pricing["retrieval_rate_per_gb"]
+    )
+
+    # Calculate the slope of the Infrequent Access cost function
+    infrequent_slope = (
+        infrequent_pricing["storage_rate_per_gb_month"] +
+        retrieval_rate * infrequent_pricing["retrieval_rate_per_gb"]
+    )
+
+    # Calculate Standard operation costs
+    standard_class_a = calculate_operation_cost(
+        scenario["class_a_requests"],
+        standard_pricing["free_class_a_requests"],
+        standard_pricing["class_a_rate_per_million"]
+    )
+
+    standard_class_b = calculate_operation_cost(
+        scenario["class_b_requests"],
+        standard_pricing["free_class_b_requests"],
+        standard_pricing["class_b_rate_per_million"]
+    )
+
+    # Calculate Infrequent Access operation costs
+    infrequent_class_a = calculate_operation_cost(
+        scenario["class_a_requests"],
+        infrequent_pricing["free_class_a_requests"],
+        infrequent_pricing["class_a_rate_per_million"]
+    )
+
+    infrequent_class_b = calculate_operation_cost(
+        scenario["class_b_requests"],
+        infrequent_pricing["free_class_b_requests"],
+        infrequent_pricing["class_b_rate_per_million"]
+    )
+
+    # Calculate the y-intercept of the Standard linear segment
+    standard_intercept = (
+        standard_class_a + standard_class_b -
+        standard_pricing["free_storage_gb_month"] *
+        standard_pricing["storage_rate_per_gb_month"]
+    )
+
+    # Calculate the y-intercept of the Infrequent Access function
+    infrequent_intercept = infrequent_class_a + infrequent_class_b
+
+    # Calculate the difference between both slopes
+    slope_difference = standard_slope - infrequent_slope
+
+    # Check whether Infrequent Access can become cheaper as storage grows
+    if slope_difference <= 0:
+        return None
+
+    # Calculate the intersection of both linear functions
+    break_even_volume = (
+        (infrequent_intercept - standard_intercept) /
+        slope_difference
+    )
+
+    # Verify that the intersection belongs to the Standard linear segment
+    if break_even_volume <= standard_pricing["free_storage_gb_month"]:
+        return None
+
+    return break_even_volume
+
 def main():
     """ Verify the algebraic functions using selected test values. """
 
@@ -337,6 +414,31 @@ def main():
                 f"Standard: ${standard['total_monthly_cost']:.2f} | "
                 f"IA: ${infrequent['total_monthly_cost']:.2f}"
             )
+
+    # Verify the algebraic break-even calculation
+    print("\nBreak-Even Volume Verification")
+
+    for scenario_name, retrieval_rate in retrieval_scenarios.items():
+
+        scenario["retrieval_rate"] = retrieval_rate
+
+        # Calculate the break-even storage volume
+        break_even_volume = calculate_break_even_volume(
+            scenario,
+            standard_pricing,
+            pricing
+        )
+
+        # Display the result for each retrieval scenario
+        if break_even_volume is None:
+            print(f"{scenario_name}: No valid break-even point.")
+
+        else:
+            print(
+                f"{scenario_name}: "
+                f"{break_even_volume:,.2f} GB"
+            )
+    
 
 
 if __name__ == "__main__":
