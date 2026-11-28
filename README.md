@@ -135,7 +135,8 @@ cloud-storage-cost-modeling/
 │   └── business_scenarios.csv
 ├── docs/
 │   ├── cloud_storage_model.mwb
-│   └── project_workflow.mmd
+│   ├── project_workflow.mmd
+│   └── runbook.md
 ├── figures/
 ├── sql/
 ├── src/
@@ -166,6 +167,9 @@ python -m unittest discover -s tests -v
 ```
 
 ## Reproducibility
+
+For complete setup and execution instructions, see the
+[Project Execution Runbook](docs/runbook.md).
 
 The project uses reusable Python functions, structured CSV
 inputs, parameterized SQL statements, and transactional
