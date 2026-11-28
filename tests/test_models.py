@@ -1,0 +1,290 @@
+# Honors Independent Study Project - College Algebra
+# Program description: Verify the algebraic models using unit tests.
+
+import sys
+import unittest
+from pathlib import Path
+from decimal import Decimal
+
+# Allow imports from the src directory
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from models import (
+    calculate_storage_volume,
+    calculate_standard_storage_cost,
+    calculate_operation_cost,
+    calculate_infrequent_access_cost,
+    calculate_monthly_projection,
+    calculate_break_even_volume,
+    calculate_break_even_time
+)
+
+
+class TestModels(unittest.TestCase):
+    """ Verify the mathematical functions implemented in models.py. """
+
+    def setUp(self):
+        """ Define common parameters for the mathematical tests. """
+
+        self.scenario = {
+            "initial_storage_gb": Decimal("500"),
+            "monthly_growth_rate": Decimal("0.05"),
+            "projection_months": 36,
+            "retrieval_rate": Decimal("0.05"),
+            "class_a_requests": 100000,
+            "class_b_requests": 1000000
+        }
+
+        self.standard_pricing = {
+            "storage_class": "Standard",
+            "storage_rate_per_gb_month": Decimal("0.015"),
+            "retrieval_rate_per_gb": Decimal("0.00"),
+            "free_storage_gb_month": 10,
+            "class_a_rate_per_million": Decimal("4.50"),
+            "class_b_rate_per_million": Decimal("0.36"),
+            "free_class_a_requests": 1000000,
+            "free_class_b_requests": 10000000
+        }
+
+        self.infrequent_pricing = {
+            "storage_class": "Infrequent Access",
+            "storage_rate_per_gb_month": Decimal("0.010"),
+            "retrieval_rate_per_gb": Decimal("0.010"),
+            "free_storage_gb_month": 0,
+            "class_a_rate_per_million": Decimal("9.00"),
+            "class_b_rate_per_million": Decimal("0.90"),
+            "free_class_a_requests": 0,
+            "free_class_b_requests": 0
+        }
+
+
+    def test_exponential_growth(self):
+        """ Verify initial and projected storage volumes. """
+
+        expected_values = {
+            0: Decimal("500"),
+            1: Decimal("525"),
+            2: Decimal("551.25"),
+            36: Decimal("2895.908068")
+        }
+
+        for month, expected in expected_values.items():
+
+            result = calculate_storage_volume(
+                self.scenario["initial_storage_gb"],
+                self.scenario["monthly_growth_rate"],
+                month
+            )
+
+            self.assertAlmostEqual(result, expected, places=6)
+
+
+    def test_standard_storage_cost(self):
+        """ Verify the piecewise function and its boundary. """
+
+        expected_values = {
+            0: Decimal("0"),
+            5: Decimal("0"),
+            10: Decimal("0"),
+            11: Decimal("0.015"),
+            500: Decimal("7.35")
+        }
+
+        for volume, expected in expected_values.items():
+
+            result = calculate_standard_storage_cost(
+                Decimal(volume),
+                Decimal("0.015"),
+                10
+            )
+
+            self.assertEqual(result, expected)
+
+
+    def test_invalid_storage_volume(self):
+        """ Verify that negative storage volumes are rejected. """
+
+        with self.assertRaises(ValueError):
+
+            calculate_standard_storage_cost(
+                Decimal("-1"),
+                Decimal("0.015"),
+                10
+            )
+
+
+    def test_operation_cost(self):
+        """ Verify operation allowances and billing rounding. """
+
+        rate = Decimal("9.00")
+
+        # Verify requests within the free allowance
+        self.assertEqual(
+            calculate_operation_cost(100000, 1000000, rate),
+            Decimal("0")
+        )
+
+        # Verify rounding to one million requests
+        self.assertEqual(
+            calculate_operation_cost(100000, 0, rate),
+            Decimal("9.00")
+        )
+
+        # Verify the exact billing boundary
+        self.assertEqual(
+            calculate_operation_cost(1000000, 0, rate),
+            Decimal("9.00")
+        )
+
+        # Verify rounding to two million requests
+        self.assertEqual(
+            calculate_operation_cost(1000001, 0, rate),
+            Decimal("18.00")
+        )
+
+
+    def test_infrequent_access_cost(self):
+        """ Verify monthly costs under all retrieval scenarios. """
+
+        expected_values = {
+            Decimal("0.05"): Decimal("15.15"),
+            Decimal("0.25"): Decimal("16.15"),
+            Decimal("0.75"): Decimal("18.65")
+        }
+
+        for retrieval_rate, expected in expected_values.items():
+
+            costs = calculate_infrequent_access_cost(
+                Decimal("500"),
+                retrieval_rate,
+                100000,
+                1000000,
+                self.infrequent_pricing
+            )
+
+            self.assertEqual(
+                costs["total_monthly_cost"],
+                expected
+            )
+
+
+    def test_composite_functions(self):
+        """ Verify the integration of growth and cost functions. """
+
+        # Calculate both storage alternatives for month 1
+        standard = calculate_monthly_projection(
+            1,
+            self.scenario,
+            self.standard_pricing
+        )
+
+        infrequent = calculate_monthly_projection(
+            1,
+            self.scenario,
+            self.infrequent_pricing
+        )
+
+        self.assertEqual(
+            standard["storage_volume_gb"],
+            Decimal("525")
+        )
+
+        self.assertEqual(
+            standard["total_monthly_cost"],
+            Decimal("7.725")
+        )
+
+        self.assertEqual(
+            infrequent["total_monthly_cost"],
+            Decimal("15.4125")
+        )
+
+
+    def test_break_even_volume(self):
+        """ Verify valid and invalid break-even points. """
+
+        expected_values = {
+            Decimal("0.05"): Decimal("2233.333333"),
+            Decimal("0.25"): Decimal("4020"),
+            Decimal("0.50"): None,
+            Decimal("0.75"): None
+        }
+
+        for retrieval_rate, expected in expected_values.items():
+
+            self.scenario["retrieval_rate"] = retrieval_rate
+
+            result = calculate_break_even_volume(
+                self.scenario,
+                self.standard_pricing,
+                self.infrequent_pricing
+            )
+
+            if expected is None:
+                self.assertIsNone(result)
+
+            else:
+                self.assertAlmostEqual(
+                    result,
+                    expected,
+                    places=6
+                )
+
+
+    def test_break_even_time(self):
+        """ Verify logarithmic solutions and first cheaper months. """
+
+        expected_values = {
+            Decimal("0.05"): (Decimal("30.6751"), 31),
+            Decimal("0.25"): (Decimal("42.7223"), 43),
+            Decimal("0.75"): (None, None)
+        }
+
+        for retrieval_rate, expected in expected_values.items():
+
+            self.scenario["retrieval_rate"] = retrieval_rate
+
+            break_even_volume = calculate_break_even_volume(
+                self.scenario,
+                self.standard_pricing,
+                self.infrequent_pricing
+            )
+
+            time, month = calculate_break_even_time(
+                break_even_volume,
+                self.scenario["initial_storage_gb"],
+                self.scenario["monthly_growth_rate"]
+            )
+
+            if expected[0] is None:
+                self.assertIsNone(time)
+
+            else:
+                self.assertAlmostEqual(
+                    time,
+                    expected[0],
+                    places=4
+                )
+
+            self.assertEqual(month, expected[1])
+
+
+    def test_exact_break_even_month(self):
+        """ Verify that equal costs do not count as savings. """
+
+        # Define a theoretical crossover at exactly month 2
+        time, month = calculate_break_even_time(
+            Decimal("605"),
+            Decimal("500"),
+            Decimal("0.10")
+        )
+
+        self.assertAlmostEqual(time, Decimal("2"), places=6)
+
+        # Month 3 must be the first strictly cheaper month
+        self.assertEqual(month, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
