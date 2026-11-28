@@ -8,7 +8,8 @@ from generate_projections import read_model_inputs
 from models import (
     calculate_standard_storage_cost,
     calculate_infrequent_access_cost,
-    calculate_storage_volume
+    calculate_storage_volume,
+    calculate_break_even_volume
 )
 
 # Define the directory for generated figures
@@ -371,6 +372,151 @@ def plot_monthly_costs(projections, scenarios):
     plt.show()
     plt.close(fig)
 
+def plot_break_even_points(standard_pricing, infrequent_pricing, scenarios):
+    """ Visualize the intersections between the storage cost functions. """
+
+    # Define the storage volume domain
+    storage_volumes = list(range(0, 5001, 25))
+
+    # Sort scenarios by retrieval rate
+    scenarios = sorted(
+        scenarios,
+        key=lambda scenario: scenario["retrieval_rate"]
+    )
+
+    # Calculate Standard storage costs
+    standard_costs = []
+
+    for volume in storage_volumes:
+
+        storage_cost = calculate_standard_storage_cost(
+            Decimal(volume),
+            standard_pricing["storage_rate_per_gb_month"],
+            standard_pricing["free_storage_gb_month"]
+        )
+
+        standard_costs.append(float(storage_cost))
+
+    # Create the figure
+    fig, ax = plt.subplots(figsize=(9, 5))
+
+    # Plot the Standard cost function
+    ax.plot(
+        storage_volumes,
+        standard_costs,
+        color="steelblue",
+        linewidth=2.5,
+        label="Standard"
+    )
+
+    # Define colors for the retrieval scenarios
+    colors = ["seagreen", "darkorange", "firebrick"]
+
+    # Plot the Infrequent Access cost functions
+    for scenario, color in zip(scenarios, colors):
+
+        monthly_costs = []
+
+        for volume in storage_volumes:
+
+            costs = calculate_infrequent_access_cost(
+                Decimal(volume),
+                scenario["retrieval_rate"],
+                scenario["class_a_requests"],
+                scenario["class_b_requests"],
+                infrequent_pricing
+            )
+
+            monthly_costs.append(
+                float(costs["total_monthly_cost"])
+            )
+
+        ax.plot(
+            storage_volumes,
+            monthly_costs,
+            color=color,
+            linewidth=2.5,
+            label=f"IA - {scenario['scenario_name']}"
+        )
+
+        # Calculate the algebraic break-even volume
+        break_even_volume = calculate_break_even_volume(
+            scenario,
+            standard_pricing,
+            infrequent_pricing
+        )
+
+        # Identify valid intersections within the graph
+        if break_even_volume is not None and break_even_volume <= 5000:
+
+            # Calculate the monthly cost at the intersection
+            break_even_cost = calculate_standard_storage_cost(
+                break_even_volume,
+                standard_pricing["storage_rate_per_gb_month"],
+                standard_pricing["free_storage_gb_month"]
+            )
+
+            # Mark the intersection
+            ax.scatter(
+                float(break_even_volume),
+                float(break_even_cost),
+                color=color,
+                edgecolor="black",
+                zorder=5
+            )
+
+            # Annotate the break-even point
+            ax.annotate(
+                f"{break_even_volume:,.2f} GB",
+                xy=(float(break_even_volume), float(break_even_cost)),
+                xytext=(-15, -30),
+                textcoords="offset points",
+                ha="right",
+                arrowprops={"arrowstyle": "->", "color": color}
+            )
+
+    # Calculate the final projected storage volume
+    scenario = scenarios[0]
+
+    final_storage_volume = calculate_storage_volume(
+        scenario["initial_storage_gb"],
+        scenario["monthly_growth_rate"],
+        scenario["projection_months"]
+    )
+
+    # Highlight the end of the projection period
+    ax.axvline(
+        float(final_storage_volume),
+        color="gray",
+        linestyle="--",
+        linewidth=1.5,
+        label=f"Month {scenario['projection_months']} Volume"
+    )
+
+    # Configure the graph
+    ax.set_title("Algebraic Break-Even Analysis")
+    ax.set_xlabel("Monthly Storage Volume (GB)")
+    ax.set_ylabel("Monthly Cost (USD)")
+
+    ax.set_xlim(0, 5000)
+    ax.set_ylim(bottom=0)
+    ax.grid(alpha=0.25)
+    ax.legend(loc="upper left")
+
+    # Adjust the figure layout
+    fig.tight_layout()
+
+    # Save the figure
+    output_file = FIGURES_DIR / "break_even_points.png"
+
+    fig.savefig(output_file, dpi=300, bbox_inches="tight")
+
+    print(f"Figure saved: {output_file}")
+
+    # Display and close the figure
+    plt.show()
+    plt.close(fig)
+
 def main():
     """ Retrieve model parameters and generate mathematical figures. """
 
@@ -426,6 +572,13 @@ def main():
 
     # Generate the composite monthly cost graph
     plot_monthly_costs(projections, scenarios)
+
+    # Generate the algebraic break-even graph
+    plot_break_even_points(
+        standard_pricing,
+        infrequent_pricing,
+        scenarios
+    )
 
 
 if __name__ == "__main__":
