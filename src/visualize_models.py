@@ -278,6 +278,99 @@ def plot_data_growth(scenarios):
     plt.show()
     plt.close(fig)
 
+def plot_monthly_costs(projections, scenarios):
+    """ Compare monthly costs using the composite function results. """
+
+    # Sort scenarios by retrieval rate
+    scenarios = sorted(
+        scenarios,
+        key=lambda scenario: scenario["retrieval_rate"]
+    )
+
+    # Create the figure
+    fig, ax = plt.subplots(figsize=(9, 5))
+
+    # Retrieve Standard projections from the Low Access scenario
+    standard_records = [
+        record for record in projections
+        if record["storage_class"] == "Standard"
+        and record["scenario_id"] == scenarios[0]["scenario_id"]
+    ]
+
+    # Retrieve monthly values and costs
+    months = [
+        record["month_number"] for record in standard_records
+    ]
+
+    standard_costs = [
+        float(record["total_monthly_cost"])
+        for record in standard_records
+    ]
+
+    # Plot the Standard cost function
+    ax.plot(
+        months,
+        standard_costs,
+        color="steelblue",
+        linewidth=2.5,
+        label="Standard"
+    )
+
+    # Define colors for the retrieval scenarios
+    colors = ["seagreen", "darkorange", "firebrick"]
+
+    # Plot Infrequent Access costs for each scenario
+    for scenario, color in zip(scenarios, colors):
+
+        # Retrieve the corresponding projection records
+        records = [
+            record for record in projections
+            if record["storage_class"] == "Infrequent Access"
+            and record["scenario_id"] == scenario["scenario_id"]
+        ]
+
+        months = [
+            record["month_number"] for record in records
+        ]
+
+        monthly_costs = [
+            float(record["total_monthly_cost"])
+            for record in records
+        ]
+
+        # Plot the composite cost function
+        ax.plot(
+            months,
+            monthly_costs,
+            color=color,
+            linewidth=2.5,
+            label=f"IA - {scenario['scenario_name']}"
+        )
+
+    # Configure the graph
+    ax.set_title("Composite Monthly Storage Cost Functions")
+    ax.set_xlabel("Elapsed Months")
+    ax.set_ylabel("Monthly Cost (USD)")
+
+    ax.set_xticks(range(0, scenarios[0]["projection_months"] + 1, 6))
+    ax.set_ylim(bottom=0)
+    ax.grid(alpha=0.25)
+    ax.legend(loc="upper left")
+
+    # Adjust the figure layout
+    fig.tight_layout()
+
+    # Save the figure
+    output_file = FIGURES_DIR / "composite_monthly_costs.png"
+
+    fig.savefig(output_file, dpi=300, bbox_inches="tight")
+
+    print(f"Figure saved: {output_file}")
+
+    # Display and close the figure
+    plt.show()
+    plt.close(fig)
+
 def main():
     """ Retrieve model parameters and generate mathematical figures. """
 
@@ -291,6 +384,21 @@ def main():
 
         # Retrieve pricing and business scenario parameters
         pricing_records, scenarios = read_model_inputs(connection)
+
+        # Retrieve the calculated monthly projections
+        with connection.cursor(dictionary=True) as cursor:
+
+            cursor.execute("""
+                SELECT *
+                FROM monthly_projections
+                ORDER BY month_number
+            """)
+
+            projections = cursor.fetchall()
+
+        # Verify that calculated projections exist
+        if not projections:
+            raise ValueError("Monthly projections not found.")
 
     finally:
         connection.close()
@@ -315,6 +423,9 @@ def main():
 
     # Generate the exponential data growth graph
     plot_data_growth(scenarios)
+
+    # Generate the composite monthly cost graph
+    plot_monthly_costs(projections, scenarios)
 
 
 if __name__ == "__main__":
