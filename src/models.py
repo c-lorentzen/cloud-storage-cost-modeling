@@ -1,7 +1,7 @@
 # Honors Independent Study Project - College Algebra
 # Program description: Implement algebraic models for cloud storage costs.
 
-from decimal import Decimal
+from decimal import Decimal, ROUND_FLOOR
 
 
 def calculate_storage_volume(initial_storage_gb, monthly_growth_rate, month_number):
@@ -269,6 +269,49 @@ def calculate_break_even_volume(
 
     return break_even_volume
 
+def calculate_break_even_time(
+    break_even_volume,
+    initial_storage_gb,
+    monthly_growth_rate
+):
+    """ Calculate the break-even time and first cheaper month. """
+
+    # Check whether a valid break-even volume exists
+    if break_even_volume is None:
+        return None, None
+
+    # Validate the logarithmic function parameters
+    if (
+        break_even_volume <= 0 or
+        initial_storage_gb <= 0 or
+        monthly_growth_rate <= 0
+    ):
+        raise ValueError("Invalid logarithmic function parameters.")
+
+    # Calculate the storage ratio and growth factor
+    storage_ratio = break_even_volume / initial_storage_gb
+    growth_factor = 1 + monthly_growth_rate
+
+    # Apply the natural logarithm to calculate the break-even time
+    break_even_time = storage_ratio.ln() / growth_factor.ln()
+
+    # Find the first whole month strictly above the break-even volume
+    first_cheaper_month = max(
+        0,
+        int(break_even_time.to_integral_value(rounding=ROUND_FLOOR))
+    )
+
+    # Verify the storage volume at the selected month
+    while calculate_storage_volume(
+        initial_storage_gb,
+        monthly_growth_rate,
+        first_cheaper_month
+    ) <= break_even_volume:
+
+        first_cheaper_month += 1
+
+    return break_even_time, first_cheaper_month
+
 def main():
     """ Verify the algebraic functions using selected test values. """
 
@@ -439,7 +482,43 @@ def main():
                 f"{break_even_volume:,.2f} GB"
             )
     
+    # Verify the logarithmic break-even time function
+    print("\nLogarithmic Break-Even Time Verification")
 
+    for scenario_name, retrieval_rate in retrieval_scenarios.items():
+
+        scenario["retrieval_rate"] = retrieval_rate
+
+        # Calculate the break-even storage volume
+        break_even_volume = calculate_break_even_volume(
+            scenario,
+            standard_pricing,
+            pricing
+        )
+
+        # Calculate the break-even time
+        break_even_time, first_cheaper_month = calculate_break_even_time(
+            break_even_volume,
+            scenario["initial_storage_gb"],
+            scenario["monthly_growth_rate"]
+        )
+
+        print(f"\n{scenario_name}")
+
+        # Check whether a valid break-even point exists
+        if break_even_time is None:
+            print("No valid break-even time.")
+
+        else:
+            print(f"Break-even time: {break_even_time:.4f} months")
+            print(f"First cheaper month: {first_cheaper_month}")
+
+            # Determine whether the crossover occurs within our projection
+            if first_cheaper_month <= scenario["projection_months"]:
+                print("Within the projection period.")
+
+            else:
+                print("Beyond the projection period.")
 
 if __name__ == "__main__":
     main()
