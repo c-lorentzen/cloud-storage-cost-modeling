@@ -214,3 +214,13 @@ data/private/
 Thumbs.db
 Desktop.ini
 ~$*
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# IDE configuration
+.vscode/
+
+# Private data
+data/private/
