@@ -9,12 +9,12 @@ from dotenv import load_dotenv
 # Get the project root directory
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-# Load database connection parameters
-load_dotenv(PROJECT_ROOT / ".env", override=True, interpolate=False)
-
 
 def get_connection():
     """ Establish and return a connection to the MySQL database. """
+
+    # Load credentials only when a database connection is requested
+    load_dotenv(PROJECT_ROOT / ".env", override=True, interpolate=False)
 
     # Connect to MySQL using environment variables
     connection = mysql.connector.connect(

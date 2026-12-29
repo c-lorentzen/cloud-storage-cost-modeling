@@ -4,11 +4,68 @@
 from decimal import Decimal, ROUND_FLOOR
 
 
+def validate_number(value, field, *, positive=False, integer=False):
+    """ Require a finite, nonnegative model input with the specified domain. """
+
+    if integer:
+        if type(value) is not int:
+            raise ValueError(f"{field} must be an integer.")
+    elif type(value) is not int and not (
+        isinstance(value, Decimal) and value.is_finite()
+    ):
+        raise ValueError(f"{field} must be a finite Decimal or integer.")
+
+    if positive and value <= 0:
+        raise ValueError(f"{field} must be positive.")
+    if value < 0:
+        raise ValueError(f"{field} cannot be negative.")
+
+
+def validate_retrieval_rate(retrieval_rate):
+    """ Require a finite monthly fraction between zero and one. """
+
+    validate_number(retrieval_rate, "retrieval_rate")
+    if retrieval_rate > 1:
+        raise ValueError("retrieval_rate must be between 0 and 1.")
+
+
+def validate_growth(initial_storage_gb, monthly_growth_rate):
+    """ Check the positive growth assumptions used by the business scenarios. """
+
+    validate_number(initial_storage_gb, "initial_storage_gb", positive=True)
+    validate_number(monthly_growth_rate, "monthly_growth_rate", positive=True)
+
+    # A factor rounded to one would make the logarithmic denominator zero
+    if 1 + Decimal(monthly_growth_rate) == 1:
+        raise ValueError("monthly_growth_rate is too small at this precision.")
+
+
+def validate_storage_pricing(pricing, storage_class):
+    """ Check the storage and retrieval terms used by each cost function. """
+
+    if pricing.get("storage_class", storage_class) != storage_class:
+        raise ValueError(f"Expected {storage_class} pricing.")
+
+    validate_number(pricing["storage_rate_per_gb_month"], "storage_rate_per_gb_month")
+    validate_number(pricing["retrieval_rate_per_gb"], "retrieval_rate_per_gb")
+    validate_number(pricing.get("egress_rate_per_gb", 0), "egress_rate_per_gb")
+
+    # The Infrequent Access model bills storage from the first GB
+    allowance = pricing.get("free_storage_gb_month", 0)
+    validate_number(allowance, "free_storage_gb_month")
+    if storage_class == "Infrequent Access" and allowance != 0:
+        raise ValueError("Infrequent Access requires zero free_storage_gb_month.")
+
+
 def calculate_storage_volume(initial_storage_gb, monthly_growth_rate, month_number):
     """ Calculate the projected storage volume using exponential growth. """
 
+    # Continuous time is also used by the logarithmic visualization
+    validate_growth(initial_storage_gb, monthly_growth_rate)
+    validate_number(month_number, "month_number")
+
     # Calculate the monthly growth factor
-    growth_factor = 1 + monthly_growth_rate
+    growth_factor = 1 + Decimal(monthly_growth_rate)
 
     # Apply the exponential growth function
     storage_volume_gb = initial_storage_gb * growth_factor ** month_number
@@ -22,9 +79,10 @@ def calculate_standard_storage_cost(
 ):
     """ Calculate the Standard storage cost using a piecewise function. """
 
-    # Validate the storage volume
-    if storage_volume_gb < 0:
-        raise ValueError("Storage volume cannot be negative.")
+    # Validate both segments, including rates hidden by the allowance
+    validate_number(storage_volume_gb, "storage_volume_gb")
+    validate_number(storage_rate_per_gb_month, "storage_rate_per_gb_month")
+    validate_number(free_storage_gb_month, "free_storage_gb_month")
 
     # Apply the free storage allowance
     if storage_volume_gb <= free_storage_gb_month:
@@ -46,6 +104,11 @@ def calculate_operation_cost(
 ):
     """ Calculate the cost of monthly Class A or Class B operations. """
 
+    # Requests are billed in whole units
+    validate_number(request_count, "request_count", integer=True)
+    validate_number(free_requests, "free_requests", integer=True)
+    validate_number(rate_per_million, "rate_per_million")
+
     # Calculate the number of billable requests
     billable_requests = max(0, request_count - free_requests)
 
@@ -53,7 +116,7 @@ def calculate_operation_cost(
     billable_millions = (billable_requests + 999999) // 1000000
 
     # Calculate the operation cost
-    operation_cost = billable_millions * rate_per_million
+    operation_cost = billable_millions * Decimal(rate_per_million)
 
     return operation_cost
 
@@ -67,11 +130,9 @@ def calculate_infrequent_access_cost(
     """ Calculate the monthly cost components for Infrequent Access. """
 
     # Validate the mathematical input parameters
-    if storage_volume_gb < 0:
-        raise ValueError("Storage volume cannot be negative.")
-
-    if not 0 <= retrieval_rate <= 1:
-        raise ValueError("Invalid retrieval rate.")
+    validate_number(storage_volume_gb, "storage_volume_gb")
+    validate_retrieval_rate(retrieval_rate)
+    validate_storage_pricing(pricing, "Infrequent Access")
 
     # Calculate the monthly storage cost
     storage_cost = (
@@ -119,7 +180,11 @@ def calculate_monthly_projection(month_number, scenario, pricing):
     """ Calculate monthly storage volumes and costs using composite functions. """
 
     # Validate the projection period
-    if not 0 <= month_number <= scenario["projection_months"]:
+    validate_number(month_number, "month_number", integer=True)
+    validate_number(
+        scenario["projection_months"], "projection_months", positive=True, integer=True
+    )
+    if month_number > scenario["projection_months"]:
         raise ValueError("Invalid projection month.")
 
     # Calculate the projected storage volume
@@ -131,6 +196,9 @@ def calculate_monthly_projection(month_number, scenario, pricing):
 
     # Calculate the monthly cost according to the storage class
     if pricing["storage_class"] == "Standard":
+
+        validate_retrieval_rate(scenario["retrieval_rate"])
+        validate_storage_pricing(pricing, "Standard")
 
         storage_cost = calculate_standard_storage_cost(
             storage_volume_gb,
@@ -197,7 +265,18 @@ def calculate_break_even_volume(
     standard_pricing,
     infrequent_pricing
 ):
-    """ Calculate the storage volume where Infrequent Access becomes cheaper. """
+    """ Find the crossover strictly above the Standard free allowance.
+
+    Requests and retrieval fractions are fixed. Standard bills only excess
+    storage and Infrequent Access has no free storage. Return None for
+    equal or steeper Infrequent Access slopes, or intersections at or below
+    the allowance. Savings start strictly above the returned volume.
+    """
+
+    # Check the assumptions of the two linear segments
+    validate_storage_pricing(standard_pricing, "Standard")
+    validate_storage_pricing(infrequent_pricing, "Infrequent Access")
+    validate_retrieval_rate(scenario["retrieval_rate"])
 
     # Get the monthly retrieval rate
     retrieval_rate = scenario["retrieval_rate"]
@@ -276,21 +355,16 @@ def calculate_break_even_time(
 ):
     """ Calculate the break-even time and first cheaper month. """
 
+    validate_growth(initial_storage_gb, monthly_growth_rate)
+
     # Check whether a valid break-even volume exists
     if break_even_volume is None:
         return None, None
 
-    # Validate the logarithmic function parameters
-    if (
-        break_even_volume <= 0 or
-        initial_storage_gb <= 0 or
-        monthly_growth_rate <= 0
-    ):
-        raise ValueError("Invalid logarithmic function parameters.")
-
     # Calculate the storage ratio and growth factor
-    storage_ratio = break_even_volume / initial_storage_gb
-    growth_factor = 1 + monthly_growth_rate
+    validate_number(break_even_volume, "break_even_volume", positive=True)
+    storage_ratio = Decimal(break_even_volume) / initial_storage_gb
+    growth_factor = 1 + Decimal(monthly_growth_rate)
 
     # Apply the natural logarithm to calculate the break-even time
     break_even_time = storage_ratio.ln() / growth_factor.ln()

@@ -1,12 +1,14 @@
 # Honors Independent Study Project - College Algebra
 # Program description: Generate visualizations of the algebraic models.
 
+import argparse
 from decimal import Decimal
 import matplotlib.pyplot as plt
 from database import get_connection, PROJECT_ROOT
-from generate_projections import read_model_inputs
+from generate_projections import generate_projections, read_model_inputs, verify_projections
 from models import (
     calculate_standard_storage_cost,
+    calculate_monthly_projection,
     calculate_infrequent_access_cost,
     calculate_storage_volume,
     calculate_break_even_volume,
@@ -17,7 +19,44 @@ from models import (
 FIGURES_DIR = PROJECT_ROOT / "figures"
 
 
-def plot_standard_storage_cost(pricing):
+# Define the parameters represented by a single growth or cost curve
+GROWTH_FIELDS = ("initial_storage_gb", "monthly_growth_rate", "projection_months")
+SHARED_COST_FIELDS = GROWTH_FIELDS + ("class_a_requests", "class_b_requests")
+
+
+def validate_shared_parameters(scenarios, fields):
+    """ Verify that a representative curve applies to all scenarios. """
+
+    if not scenarios:
+        raise ValueError("Expected business scenarios.")
+
+    for field in fields:
+        if any(row[field] != scenarios[0][field] for row in scenarios[1:]):
+            raise ValueError(f"Scenarios must share {field}.")
+
+
+def validate_standard_curve(standard_pricing):
+    """ Ensure a single Standard curve can represent all retrieval rates. """
+
+    if standard_pricing["retrieval_rate_per_gb"] != 0:
+        raise ValueError("The shared Standard curve requires free retrieval.")
+
+
+def save_figure(fig, filename, show):
+    """ Save the figure and optionally display it before closing. """
+
+    output_file = FIGURES_DIR / filename
+    try:
+        fig.tight_layout()
+        fig.savefig(output_file, dpi=300, bbox_inches="tight")
+        print(f"Figure saved: {output_file}")
+        if show:
+            plt.show()
+    finally:
+        plt.close(fig)
+
+
+def plot_standard_storage_cost(pricing, show=True):
     """ Generate the graph of the Standard piecewise cost function. """
 
     # Retrieve the pricing parameters
@@ -94,21 +133,11 @@ def plot_standard_storage_cost(pricing):
     ax.grid(alpha=0.25)
     ax.legend(loc="upper left")
 
-    # Adjust the figure layout
-    fig.tight_layout()
+    # Save and optionally display the figure
+    save_figure(fig, "standard_storage_cost.png", show)
 
-    # Save the figure
-    output_file = FIGURES_DIR / "standard_storage_cost.png"
 
-    fig.savefig(output_file, dpi=300, bbox_inches="tight")
-
-    print(f"Figure saved: {output_file}")
-
-    # Display and close the figure
-    plt.show()
-    plt.close(fig)
-
-def plot_infrequent_access_cost(pricing, scenarios):
+def plot_infrequent_access_cost(pricing, scenarios, show=True):
     """ Generate the linear cost functions for Infrequent Access. """
 
     # Define the storage volume domain
@@ -171,39 +200,20 @@ def plot_infrequent_access_cost(pricing, scenarios):
     ax.grid(alpha=0.25)
     ax.legend(loc="upper left")
 
-    # Adjust the figure layout
-    fig.tight_layout()
+    # Save and optionally display the figure
+    save_figure(fig, "infrequent_access_cost.png", show)
 
-    # Save the figure
-    output_file = FIGURES_DIR / "infrequent_access_cost.png"
 
-    fig.savefig(output_file, dpi=300, bbox_inches="tight")
-
-    print(f"Figure saved: {output_file}")
-
-    # Display and close the figure
-    plt.show()
-    plt.close(fig)
-
-def plot_data_growth(scenarios):
+def plot_data_growth(scenarios, show=True):
     """ Generate the exponential data growth visualization. """
 
     # Retrieve the shared business growth parameters
+    validate_shared_parameters(scenarios, GROWTH_FIELDS)
     scenario = scenarios[0]
 
     initial_storage_gb = scenario["initial_storage_gb"]
     monthly_growth_rate = scenario["monthly_growth_rate"]
     projection_months = scenario["projection_months"]
-
-    # Verify that all scenarios share the same growth parameters
-    for scenario in scenarios:
-
-        if (
-            scenario["initial_storage_gb"] != initial_storage_gb or
-            scenario["monthly_growth_rate"] != monthly_growth_rate or
-            scenario["projection_months"] != projection_months
-        ):
-            raise ValueError("Business growth parameters are not identical.")
 
     # Define the monthly projection domain
     months = list(range(0, projection_months + 1))
@@ -266,48 +276,34 @@ def plot_data_growth(scenarios):
     ax.grid(alpha=0.25)
     ax.legend(loc="upper left")
 
-    # Adjust the figure layout
-    fig.tight_layout()
+    # Save and optionally display the figure
+    save_figure(fig, "exponential_data_growth.png", show)
 
-    # Save the figure
-    output_file = FIGURES_DIR / "exponential_data_growth.png"
 
-    fig.savefig(output_file, dpi=300, bbox_inches="tight")
-
-    print(f"Figure saved: {output_file}")
-
-    # Display and close the figure
-    plt.show()
-    plt.close(fig)
-
-def plot_monthly_costs(projections, scenarios):
+def plot_monthly_costs(projections, scenarios, show=True):
     """ Compare monthly costs using the composite function results. """
 
-    # Sort scenarios by retrieval rate
-    scenarios = sorted(
-        scenarios,
-        key=lambda scenario: scenario["retrieval_rate"]
-    )
+    # One Standard curve represents all three scenarios
+    validate_shared_parameters(scenarios, SHARED_COST_FIELDS)
+    scenarios = sorted(scenarios, key=lambda scenario: scenario["retrieval_rate"])
+
+    # Different retrieval charges can change Standard totals even with shared growth
+    standard_totals = {scenario["scenario_id"]: {} for scenario in scenarios}
+    for record in projections:
+        if record["storage_class"] == "Standard":
+            totals = standard_totals[record["scenario_id"]]
+            totals[record["month_number"]] = record["total_monthly_cost"]
+
+    reference = standard_totals[scenarios[0]["scenario_id"]]
+    if not reference or any(totals != reference for totals in standard_totals.values()):
+        raise ValueError("Standard monthly costs differ across scenarios.")
 
     # Create the figure
     fig, ax = plt.subplots(figsize=(9, 5))
 
-    # Retrieve Standard projections from the Low Access scenario
-    standard_records = [
-        record for record in projections
-        if record["storage_class"] == "Standard"
-        and record["scenario_id"] == scenarios[0]["scenario_id"]
-    ]
-
     # Retrieve monthly values and costs
-    months = [
-        record["month_number"] for record in standard_records
-    ]
-
-    standard_costs = [
-        float(record["total_monthly_cost"])
-        for record in standard_records
-    ]
+    months = sorted(reference)
+    standard_costs = [float(reference[month]) for month in months]
 
     # Plot the Standard cost function
     ax.plot(
@@ -359,25 +355,25 @@ def plot_monthly_costs(projections, scenarios):
     ax.grid(alpha=0.25)
     ax.legend(loc="upper left")
 
-    # Adjust the figure layout
-    fig.tight_layout()
+    # Save and optionally display the figure
+    save_figure(fig, "composite_monthly_costs.png", show)
 
-    # Save the figure
-    output_file = FIGURES_DIR / "composite_monthly_costs.png"
 
-    fig.savefig(output_file, dpi=300, bbox_inches="tight")
-
-    print(f"Figure saved: {output_file}")
-
-    # Display and close the figure
-    plt.show()
-    plt.close(fig)
-
-def plot_break_even_points(standard_pricing, infrequent_pricing, scenarios):
+def plot_break_even_points(standard_pricing, infrequent_pricing, scenarios, show=True):
     """ Visualize the intersections between the storage cost functions. """
 
-    # Define the storage volume domain
+    # A single Standard cost curve requires shared operations and free retrieval
+    validate_shared_parameters(scenarios, SHARED_COST_FIELDS)
+    validate_standard_curve(standard_pricing)
+
+    # Include fixed operation costs and sample the exact free allowance boundary
+    baseline = calculate_monthly_projection(0, scenarios[0], standard_pricing)
+    operation_cost = baseline["class_a_cost"] + baseline["class_b_cost"]
     storage_volumes = list(range(0, 5001, 25))
+    allowance = standard_pricing["free_storage_gb_month"]
+    if 0 < allowance < 5000 and allowance not in storage_volumes:
+        storage_volumes.append(allowance)
+        storage_volumes.sort()
 
     # Sort scenarios by retrieval rate
     scenarios = sorted(
@@ -396,7 +392,7 @@ def plot_break_even_points(standard_pricing, infrequent_pricing, scenarios):
             standard_pricing["free_storage_gb_month"]
         )
 
-        standard_costs.append(float(storage_cost))
+        standard_costs.append(float(storage_cost + operation_cost))
 
     # Create the figure
     fig, ax = plt.subplots(figsize=(9, 5))
@@ -457,6 +453,8 @@ def plot_break_even_points(standard_pricing, infrequent_pricing, scenarios):
                 standard_pricing["free_storage_gb_month"]
             )
 
+            break_even_cost += operation_cost
+
             # Mark the intersection
             ax.scatter(
                 float(break_even_volume),
@@ -504,21 +502,11 @@ def plot_break_even_points(standard_pricing, infrequent_pricing, scenarios):
     ax.grid(alpha=0.25)
     ax.legend(loc="upper left")
 
-    # Adjust the figure layout
-    fig.tight_layout()
+    # Save and optionally display the figure
+    save_figure(fig, "break_even_points.png", show)
 
-    # Save the figure
-    output_file = FIGURES_DIR / "break_even_points.png"
 
-    fig.savefig(output_file, dpi=300, bbox_inches="tight")
-
-    print(f"Figure saved: {output_file}")
-
-    # Display and close the figure
-    plt.show()
-    plt.close(fig)
-
-def plot_break_even_times(standard_pricing, infrequent_pricing, scenarios):
+def plot_break_even_times(standard_pricing, infrequent_pricing, scenarios, show=True):
     """ Visualize the logarithmic break-even times. """
 
     # Sort scenarios by retrieval rate
@@ -528,12 +516,13 @@ def plot_break_even_times(standard_pricing, infrequent_pricing, scenarios):
     )
 
     # Retrieve the shared growth parameters
+    validate_shared_parameters(scenarios, SHARED_COST_FIELDS)
     initial_storage_gb = scenarios[0]["initial_storage_gb"]
     monthly_growth_rate = scenarios[0]["monthly_growth_rate"]
     projection_months = scenarios[0]["projection_months"]
 
     # Extend the graph beyond the projection period
-    graph_months = 48
+    graph_months = max(48, projection_months + 12)
 
     # Generate fractional months for the continuous growth curve
     months = [
@@ -661,25 +650,20 @@ def plot_break_even_times(standard_pricing, infrequent_pricing, scenarios):
     ax.grid(alpha=0.25)
     ax.legend(loc="upper left")
 
-    # Adjust the figure layout
-    fig.tight_layout()
+    # Save and optionally display the figure
+    save_figure(fig, "break_even_times.png", show)
 
-    # Save the figure
-    output_file = FIGURES_DIR / "break_even_times.png"
 
-    fig.savefig(output_file, dpi=300, bbox_inches="tight")
-
-    print(f"Figure saved: {output_file}")
-
-    # Display and close the figure
-    plt.show()
-    plt.close(fig)
-
-def main():
+def main(argv=None):
     """ Retrieve model parameters and generate mathematical figures. """
 
-    # Ensure the figures directory exists
-    FIGURES_DIR.mkdir(exist_ok=True)
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument(
+        "--no-show", action="store_true", help="Save all figures without opening windows."
+    )
+    show = not parser.parse_args(argv).no_show
+    if not show:
+        plt.switch_backend("Agg")
 
     # Establish the database connection
     connection = get_connection()
@@ -689,20 +673,10 @@ def main():
         # Retrieve pricing and business scenario parameters
         pricing_records, scenarios = read_model_inputs(connection)
 
-        # Retrieve the calculated monthly projections
-        with connection.cursor(dictionary=True) as cursor:
-
-            cursor.execute("""
-                SELECT *
-                FROM monthly_projections
-                ORDER BY month_number
-            """)
-
-            projections = cursor.fetchall()
-
-        # Verify that calculated projections exist
-        if not projections:
-            raise ValueError("Monthly projections not found.")
+        # Refuse inconsistent inputs or stale projections before saving any figures
+        validate_shared_parameters(scenarios, SHARED_COST_FIELDS)
+        expected = generate_projections(pricing_records, scenarios)
+        projections = verify_projections(connection, expected)
 
     finally:
         connection.close()
@@ -717,33 +691,17 @@ def main():
     standard_pricing = pricing_by_class["Standard"]
     infrequent_pricing = pricing_by_class["Infrequent Access"]
 
+    # Check the shared Standard cost assumption before writing any figures
+    validate_standard_curve(standard_pricing)
+
     # Generate the mathematical figures
-    plot_standard_storage_cost(standard_pricing)
-
-    plot_infrequent_access_cost(
-        infrequent_pricing,
-        scenarios
-    )
-
-    # Generate the exponential data growth graph
-    plot_data_growth(scenarios)
-
-    # Generate the composite monthly cost graph
-    plot_monthly_costs(projections, scenarios)
-
-    # Generate the algebraic break-even graph
-    plot_break_even_points(
-        standard_pricing,
-        infrequent_pricing,
-        scenarios
-    )
-
-    # Generate the logarithmic break-even time graph
-    plot_break_even_times(
-        standard_pricing,
-        infrequent_pricing,
-        scenarios
-    )
+    FIGURES_DIR.mkdir(exist_ok=True)
+    plot_standard_storage_cost(standard_pricing, show)
+    plot_infrequent_access_cost(infrequent_pricing, scenarios, show)
+    plot_data_growth(scenarios, show)
+    plot_monthly_costs(projections, scenarios, show)
+    plot_break_even_points(standard_pricing, infrequent_pricing, scenarios, show)
+    plot_break_even_times(standard_pricing, infrequent_pricing, scenarios, show)
 
 
 if __name__ == "__main__":

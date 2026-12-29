@@ -1,12 +1,14 @@
 # Honors Independent Study Project - College Algebra
 # Program description: Generate and store monthly cloud storage projections.
 
+import argparse
 from decimal import Decimal, ROUND_HALF_UP
 from database import get_connection
-from models import calculate_monthly_projection
+from models import calculate_monthly_projection, validate_number
 
 # Define the numerical precision used by MySQL
 PRECISION = Decimal("0.000001")
+OVERFLOW_THRESHOLD = Decimal(10) ** 12 - PRECISION / 2
 
 # Define the individual cost components
 COST_FIELDS = [
@@ -35,13 +37,26 @@ def read_model_inputs(connection):
         pricing["storage_class"] for pricing in pricing_records
     }
 
-    if storage_classes != {"Standard", "Infrequent Access"}:
+    if len(pricing_records) != 2 or storage_classes != {"Standard", "Infrequent Access"}:
         raise ValueError("Missing or invalid storage pricing records.")
 
-    if len(scenarios) != 3:
-        raise ValueError("Expected three business scenarios.")
+    scenario_names = {scenario["scenario_name"] for scenario in scenarios}
+    if len(scenarios) != 3 or scenario_names != {
+        "Low Access", "Moderate Access", "High Access"
+    }:
+        raise ValueError("Missing or invalid business scenarios.")
 
     return pricing_records, scenarios
+
+
+def round_projection_value(value, field):
+    """ Round a nonnegative value for the DECIMAL(18,6) projection columns. """
+
+    validate_number(value, field)
+    if value >= OVERFLOW_THRESHOLD:
+        raise ValueError(f"{field} exceeds DECIMAL(18,6) after rounding.")
+
+    return Decimal(value).quantize(PRECISION, rounding=ROUND_HALF_UP)
 
 
 def generate_projections(pricing_records, scenarios):
@@ -49,8 +64,18 @@ def generate_projections(pricing_records, scenarios):
 
     records = []
 
+    # Reject ambiguous keys before generating or replacing any records
+    if len({row["storage_class"] for row in pricing_records}) != len(pricing_records):
+        raise ValueError("Duplicate storage class.")
+    if len({row["scenario_id"] for row in scenarios}) != len(scenarios):
+        raise ValueError("Duplicate scenario ID.")
+
     # Process each business scenario
     for scenario in scenarios:
+
+        validate_number(
+            scenario["projection_months"], "projection_months", positive=True, integer=True
+        )
 
         # Process each storage class
         for pricing in pricing_records:
@@ -65,50 +90,71 @@ def generate_projections(pricing_records, scenarios):
                     pricing
                 )
 
-                # Round projected volumes to six decimal places
-                storage_volume_gb = costs["storage_volume_gb"].quantize(
-                    PRECISION,
-                    rounding=ROUND_HALF_UP
-                )
-
-                retrieval_volume_gb = costs["retrieval_volume_gb"].quantize(
-                    PRECISION,
-                    rounding=ROUND_HALF_UP
-                )
-
-                # Round individual cost components
-                for field in COST_FIELDS:
-                    costs[field] = costs[field].quantize(
-                        PRECISION,
-                        rounding=ROUND_HALF_UP
-                    )
-
-                # Calculate the total using the rounded cost components
-                total_monthly_cost = sum(
-                    costs[field] for field in COST_FIELDS
-                )
-
-                # Create the monthly projection record
+                # Define the composite key before rounding the modeled values
                 record = {
                     "scenario_id": scenario["scenario_id"],
                     "storage_class": pricing["storage_class"],
-                    "month_number": month_number,
-                    "storage_volume_gb": storage_volume_gb,
-                    "retrieval_volume_gb": retrieval_volume_gb,
-                    "storage_cost": costs["storage_cost"],
-                    "retrieval_cost": costs["retrieval_cost"],
-                    "class_a_cost": costs["class_a_cost"],
-                    "class_b_cost": costs["class_b_cost"],
-                    "total_monthly_cost": total_monthly_cost
+                    "month_number": month_number
                 }
+
+                # Round each volume and cost independently, then sum the charges
+                for field in ["storage_volume_gb", "retrieval_volume_gb"] + COST_FIELDS:
+                    record[field] = round_projection_value(costs[field], field)
+
+                total = sum(record[field] for field in COST_FIELDS)
+                record["total_monthly_cost"] = round_projection_value(
+                    total, "total_monthly_cost"
+                )
 
                 records.append(record)
 
     return records
 
 
+def projection_key(record):
+    """ Return the composite primary key of a monthly projection. """
+
+    return record["scenario_id"], record["storage_class"], record["month_number"]
+
+
+def verify_projections(connection, expected_records):
+    """ Read and compare every stored projection against fresh model results. """
+
+    # Read in month order so verified rows can also be used for plotting
+    with connection.cursor(dictionary=True) as cursor:
+        cursor.execute("SELECT * FROM monthly_projections ORDER BY month_number")
+        projections = cursor.fetchall()
+
+    expected = {projection_key(row): row for row in expected_records}
+    if len(expected) != len(expected_records):
+        raise ValueError("Duplicate expected projection key.")
+    seen = set()
+
+    # Compare exact six-place Decimal values, independent of row order
+    for row in projections:
+        key = projection_key(row)
+        if key in seen:
+            raise ValueError(f"Duplicate projection {key}.")
+        if key not in expected:
+            raise ValueError(f"Unexpected projection {key}.")
+        seen.add(key)
+
+        for field, value in expected[key].items():
+            if row.get(field) != value:
+                raise ValueError(f"Stale projection {key} in field {field}.")
+
+    missing = expected.keys() - seen
+    if missing:
+        raise ValueError(f"Missing {len(missing)} projection(s), including {min(missing)}.")
+
+    return projections
+
+
 def save_projections(connection, records):
     """ Replace existing monthly projections with the calculated records. """
+
+    if not records:
+        raise ValueError("Cannot replace projections with an empty batch.")
 
     # Define the SQL insertion statement
     query = """
@@ -145,15 +191,25 @@ def save_projections(connection, records):
 
         # Insert the newly calculated projections
         cursor.executemany(query, records)
+        if cursor.rowcount != len(records):
+            raise RuntimeError("Incomplete monthly projection insert.")
 
 
-def main():
+def main(argv=None):
     """ Execute the monthly projection pipeline. """
 
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument(
+        "--verify", action="store_true",
+        help="Compare stored projections with current MySQL inputs without writing."
+    )
+    args = parser.parse_args(argv)
+
     connection = get_connection()
-    connection.autocommit = False
 
     try:
+        if not args.verify:
+            connection.autocommit = False
 
         # Retrieve the model input parameters
         pricing_records, scenarios = read_model_inputs(connection)
@@ -161,13 +217,15 @@ def main():
         # Generate monthly projection records
         records = generate_projections(pricing_records, scenarios)
 
-        # Save the calculated projections in MySQL
-        save_projections(connection, records)
+        # Verification never executes the replacement statements
+        if args.verify:
+            verify_projections(connection, records)
+            print("Monthly projections verified successfully.")
+        else:
+            save_projections(connection, records)
+            connection.commit()
+            print("Monthly projections generated successfully.")
 
-        # Commit the database changes
-        connection.commit()
-
-        print("Monthly projections generated successfully.")
         print(f"Storage classes: {len(pricing_records)}")
         print(f"Business scenarios: {len(scenarios)}")
         print(f"Projection records: {len(records)}")
@@ -175,7 +233,8 @@ def main():
     except Exception:
 
         # Undo database changes if an error occurs
-        connection.rollback()
+        if not args.verify:
+            connection.rollback()
         raise
 
     finally:

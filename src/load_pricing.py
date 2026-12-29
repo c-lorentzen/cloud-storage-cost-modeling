@@ -1,8 +1,8 @@
 # Honors Independent Study Project - College Algebra
 # Program description: Load Cloudflare R2 pricing data into MySQL.
 
-import csv
-from decimal import Decimal
+from csv_validation import read_records
+from models import validate_storage_pricing
 from database import get_connection, PROJECT_ROOT
 
 # Define the pricing data file
@@ -29,42 +29,17 @@ INTEGER_FIELDS = [
 def read_pricing_data():
     """ Read and validate pricing records from the CSV file. """
 
-    records = []
+    # Pricing rates are stored as DECIMAL(10,4)
+    records = read_records(
+        PRICING_FILE,
+        ["storage_class"] + DECIMAL_FIELDS + INTEGER_FIELDS,
+        {"Standard", "Infrequent Access"},
+        {field: (10, 4) for field in DECIMAL_FIELDS}
+    )
 
-    # Open the CSV file
-    with open(PRICING_FILE, "r", encoding="utf-8-sig", newline="") as file:
-        reader = csv.DictReader(file)
-
-        # Validate the CSV column names
-        expected_fields = ["storage_class"] + DECIMAL_FIELDS + INTEGER_FIELDS
-
-        if reader.fieldnames != expected_fields:
-            raise ValueError("Invalid pricing CSV structure.")
-
-        # Process each pricing record
-        for row in reader:
-
-            # Convert pricing rates to exact decimal values
-            for field in DECIMAL_FIELDS:
-                row[field] = Decimal(row[field])
-
-                if not row[field].is_finite() or row[field] < 0:
-                    raise ValueError(f"Invalid pricing value: {field}")
-
-            # Convert allowances and duration to integers
-            for field in INTEGER_FIELDS:
-                row[field] = int(row[field])
-
-                if row[field] < 0:
-                    raise ValueError(f"Invalid integer value: {field}")
-
-            records.append(row)
-
-    # Verify the expected storage classes
-    storage_classes = {row["storage_class"] for row in records}
-
-    if len(records) != 2 or storage_classes != {"Standard", "Infrequent Access"}:
-        raise ValueError("Invalid storage class records.")
+    # Check that the rates and allowances match the supported models
+    for record in records:
+        validate_storage_pricing(record, record["storage_class"])
 
     return records
 

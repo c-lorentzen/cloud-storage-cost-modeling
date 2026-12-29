@@ -286,5 +286,112 @@ class TestModels(unittest.TestCase):
         self.assertEqual(month, 3)
 
 
+    def test_storage_and_operation_boundaries(self):
+        """ Check fractional GB and whole requests on both sides of each boundary. """
+
+        for volume, expected in (("9.999", "0"), ("10", "0"), ("10.001", "0.000015")):
+            cost = calculate_standard_storage_cost(Decimal(volume), Decimal("0.015"), 10)
+            self.assertEqual(cost, Decimal(expected))
+
+        rate = Decimal("4.50")
+        for extra, units in ((-1, 0), (0, 0), (1, 1), (999999, 1), (1000000, 1), (1000001, 2)):
+            cost = calculate_operation_cost(1000000 + extra, 1000000, rate)
+            self.assertEqual(cost, units * rate)
+
+    def test_slope_threshold_and_absent_intersections(self):
+        """ Check equal slopes, near-parallel slopes and the Standard segment boundary. """
+
+        for rate, expected in (("0", 2010), ("0.499999", 1005000000),
+                               ("0.50", None), ("0.500001", None), ("1", None)):
+            scenario = dict(self.scenario, retrieval_rate=Decimal(rate))
+            volume = calculate_break_even_volume(
+                scenario, self.standard_pricing, self.infrequent_pricing
+            )
+            self.assertEqual(volume, expected)
+
+        # With no operations, the intersection can be at or below the allowance
+        scenario = dict(self.scenario, class_a_requests=0, class_b_requests=0,
+                        retrieval_rate=Decimal("1"))
+        for rate in ("0", "0.01"):
+            pricing = dict(self.infrequent_pricing, storage_rate_per_gb_month=Decimal("0"),
+                           retrieval_rate_per_gb=Decimal("0"))
+            standard = dict(self.standard_pricing, retrieval_rate_per_gb=Decimal(rate))
+            self.assertIsNone(calculate_break_even_volume(scenario, standard, pricing))
+
+    def test_unsupported_pricing(self):
+        """ Reject reversed classes and a second free storage segment. """
+
+        with self.assertRaises(ValueError):
+            calculate_break_even_volume(self.scenario, self.infrequent_pricing, self.standard_pricing)
+        pricing = dict(self.infrequent_pricing, free_storage_gb_month=1)
+        with self.assertRaises(ValueError):
+            calculate_break_even_volume(self.scenario, self.standard_pricing, pricing)
+        with self.assertRaises(ValueError):
+            calculate_monthly_projection(0, self.scenario, pricing)
+
+    def test_invalid_prices_and_allowances(self):
+        """ Reject invalid rates even when a free allowance covers the usage. """
+
+        for pricing in (self.standard_pricing, self.infrequent_pricing):
+            for field in pricing.keys() - {"storage_class"}:
+                for invalid in (-1, Decimal("NaN"), Decimal("Infinity")):
+                    with self.subTest(field=field, value=invalid):
+                        bad = dict(pricing, **{field: invalid})
+                        with self.assertRaises(ValueError):
+                            calculate_monthly_projection(0, self.scenario, bad)
+
+    def test_invalid_scenario_inputs(self):
+        """ Check both storage classes and the crossover solver. """
+
+        for field in ("retrieval_rate", "class_a_requests", "class_b_requests"):
+            invalid = [-1, Decimal("sNaN"), Decimal("Infinity")]
+            invalid.append(Decimal("1.01") if field == "retrieval_rate" else Decimal("0.5"))
+            for value in invalid:
+                scenario = dict(self.scenario, **{field: value})
+                with self.assertRaises(ValueError):
+                    calculate_break_even_volume(scenario, self.standard_pricing, self.infrequent_pricing)
+                for pricing in (self.standard_pricing, self.infrequent_pricing):
+                    with self.assertRaises(ValueError):
+                        calculate_monthly_projection(1, scenario, pricing)
+
+    def test_invalid_domains(self):
+        """ Reject non-finite values, invalid growth and undefined logarithms. """
+
+        for value in (-1, 0, Decimal("NaN"), Decimal("-Infinity"), Decimal("Infinity")):
+            with self.assertRaises(ValueError):
+                calculate_storage_volume(value, Decimal("0.05"), 1)
+            with self.assertRaises(ValueError):
+                calculate_storage_volume(500, value, 1)
+            with self.assertRaises(ValueError):
+                calculate_break_even_time(value, 500, Decimal("0.05"))
+            with self.assertRaises(ValueError):
+                calculate_break_even_time(600, value, Decimal("0.05"))
+            with self.assertRaises(ValueError):
+                calculate_break_even_time(600, 500, value)
+            if value != 0:
+                with self.assertRaises(ValueError):
+                    calculate_standard_storage_cost(value, Decimal("0.015"), 10)
+                with self.assertRaises(ValueError):
+                    calculate_infrequent_access_cost(value, 0, 0, 0, self.infrequent_pricing)
+
+        with self.assertRaises(ValueError):
+            calculate_break_even_time(600, 500, Decimal("1e-50"))
+
+    def test_discrete_and_continuous_time(self):
+        """ Allow fractional graph samples while restricting monthly projections. """
+
+        self.assertEqual(calculate_storage_volume(500, Decimal("0.21"), Decimal("0.5")), 550)
+        for month in (-1, 37, True, Decimal("0.5"), Decimal("NaN")):
+            with self.assertRaises(ValueError):
+                calculate_monthly_projection(month, self.scenario, self.standard_pricing)
+        for month in (-1, Decimal("Infinity"), Decimal("NaN")):
+            with self.assertRaises(ValueError):
+                calculate_storage_volume(500, Decimal("0.05"), month)
+
+        # Equality at the baseline is not a saving, a prior crossover is
+        self.assertEqual(calculate_break_even_time(500, 500, Decimal("0.05")), (0, 1))
+        self.assertEqual(calculate_break_even_time(400, 500, Decimal("0.05"))[1], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
