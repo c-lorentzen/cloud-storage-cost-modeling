@@ -1,0 +1,21 @@
+flowchart TD
+    P["r2_pricing.csv"] --> V["Validate CSV structure, names and numeric domains"]
+    S["business_scenarios.csv"] --> V
+    V --> D[("MySQL inputs<br/>storage_pricing + business_scenarios")]
+    A["SQL 01–05 · Initialize schema and grants"] -.-> D
+    D --> G["Generate monthly projections<br/>Python growth and cost models"]
+    G --> W["Transactional refresh<br/>Replace monthly_projections or roll back"]
+    W --> C["Read-only verification<br/>Compare stored rows with fresh calculations"]
+    D -. Current inputs .-> C
+    D --> R["SQL 06 · Pricing comparison"]
+    W --> Q["SQL 07 · Financial analysis"]
+    C --> M["Matplotlib · Six figures"]
+    T["40 offline tests · Quality assurance"] -.-> V
+    T -.-> G
+    T -.-> M
+    classDef database fill:#e2f3f1,stroke:#06756e,color:#124648
+    classDef output fill:#eaf1fd,stroke:#30598a,color:#173953
+    classDef support fill:#fff5df,stroke:#b57b18,color:#694913
+    class D,W database
+    class Q,R,M output
+    class T support

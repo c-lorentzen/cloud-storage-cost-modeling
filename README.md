@@ -1,208 +1,62 @@
-# Algebraic Modeling of Cloud Data Storage Costs and Growth Using Python
+# Cloud Storage Cost Modeling
 
-## Project Overview
+**Engineering Economics & Quantitative Decision Support**
 
-This project was developed as an Honors Independent Study Project
-for MAC 1105 - College Algebra at Santa Fe College.
+A Python and MySQL analytical system that models exponential data growth, evaluates alternative cloud storage costs, and identifies financial break-even thresholds under different business retrieval scenarios.
 
-It investigates how exponential data growth and different retrieval
-rates influence the monthly costs of Cloudflare R2 Standard and
-Infrequent Access storage.
+## Which storage class costs less over three years?
 
-The project integrates algebraic modeling, Python programming,
-relational database design, data ingestion, SQL analysis, and
-mathematical visualization.
+A hypothetical business stores 500 GB of data. Its storage needs grow 5% each month. If it chooses one Cloudflare R2 storage class for 36 months, does the lower storage rate of Infrequent Access (IA) offset its retrieval and request charges?
 
-## Research Question
+**Standard costs less over 36 months in all three scenarios.** At 5% retrieval, IA first beats Standard on the monthly bill in month 31. Choosing IA from the start still costs **$135.39 more** over three years.
 
-How do the monthly costs of Cloudflare R2 Standard and Infrequent
-Access storage change as a small business's data grows over time?
-
-## Mathematical Concepts
-
-- Linear functions
-- Piecewise functions
-- Exponential growth
-- Composite functions
-- Systems of equations
-- Inequalities and rational functions
-- Logarithmic functions
-
-## Technologies
-
-- Python 3.13
-- MySQL
-- MySQL Workbench
-- Matplotlib
-- Python Decimal
-- MySQL Connector/Python
-- python-dotenv
-- unittest
-- Mermaid
-- Git and GitHub
-
-## Model Parameters
-
-| Parameter | Value |
-|---|---:|
-| Initial storage volume | 500 GB |
-| Monthly growth rate | 5% |
-| Projection period | 36 months |
-| Monthly Class A requests | 100,000 |
-| Monthly Class B requests | 1,000,000 |
-
-Three retrieval scenarios were evaluated:
-
-| Scenario | Monthly retrieval rate |
-|---|---:|
-| Low Access | 5% |
-| Moderate Access | 25% |
-| High Access | 75% |
-
-The business parameters are fictional. Pricing parameters are
-based on Cloudflare R2's published pricing documentation.
-
-## Technical Workflow
-
-![Technical Workflow](figures/project_workflow.png)
-
-## Database Architecture
-
-The MySQL database consists of three relational tables:
-
-- `storage_pricing`: Cloudflare R2 pricing parameters.
-- `business_scenarios`: Fictional business assumptions.
-- `monthly_projections`: Calculated monthly volumes and costs.
-
-![Entity Relationship Diagram](figures/database_erd.png)
-
-The projection pipeline generates 222 records by combining
-three business scenarios, two storage classes, and 37 monthly
-observations, including the initial baseline.
-
-## Key Results
-
-### Data Growth
-
-The projected storage volume increases from 500 GB to
-approximately 2,895.91 GB over 36 months.
-
-![Exponential Data Growth](figures/exponential_data_growth.png)
-
-### Monthly Cost Comparison
-
-![Composite Monthly Costs](figures/composite_monthly_costs.png)
-
-Monthly costs at month 36:
-
-| Scenario | Standard | Infrequent Access |
-|---|---:|---:|
-| Low Access | $43.29 | $40.31 |
-| Moderate Access | $43.29 | $46.10 |
-| High Access | $43.29 | $60.58 |
-
-### Break-Even Analysis
-
-![Break-Even Points](figures/break_even_points.png)
-
-| Scenario | Break-Even Volume | Break-Even Time | First Cheaper Month |
+| Monthly retrieval | First month IA costs less | Standard · 36 months | IA · 36 months |
 |---|---:|---:|---:|
-| Low Access | 2,233.33 GB | 30.68 months | 31 |
-| Moderate Access | 4,020.00 GB | 42.72 months | 43 |
-| High Access | N/A | N/A | N/A |
+| Low Access · 5% | 31 | $749.31 | $884.70 |
+| Moderate Access · 25% | 43 (extrapolated) | $749.31 | $985.33 |
+| High Access · 75% | No crossover | $749.31 | $1,236.90 |
 
-The Moderate Access crossover occurs beyond the original
-36-month projection period.
+![Monthly costs over 36 months. Only Low Access IA falls below Standard, beginning in month 31.](figures/composite_monthly_costs.png)
 
-### Cumulative Costs
+By month 36, storage reaches **2,895.91 GB**. Standard costs **$43.29** that month, compared with **$40.31**, **$46.10** and **$60.58** for IA at 5%, 25% and 75% retrieval.
 
-| Scenario | Standard | Infrequent Access |
-|---|---:|---:|
-| Low Access | $749.31 | $884.70 |
-| Moderate Access | $749.31 | $985.33 |
-| High Access | $749.31 | $1,236.90 |
+## Analytical approach and architecture
 
-Although Infrequent Access becomes cheaper in month 31 under
-the Low Access scenario, Standard remains the least expensive
-fixed storage alternative over the entire 36-month period.
+- **Model the workload.** Compound storage monthly while holding requests at 100,000 Class A and 1,000,000 Class B. Vary only the fraction of stored data retrieved.
+- **Find the crossover.** Solve the cost equations above Standard’s free allowance, then use logarithms to find the first whole month with a strictly lower IA cost.
+- **Compare fixed choices.** Python validates two CSVs and loads their records into MySQL. The model writes 222 projections in one transaction. SQL sums 216 billed observations across six series, excluding six month-zero baselines. Matplotlib renders six figures after checking stored results against fresh calculations.
 
-## Project Structure
+### Technical reliability
 
-```text
-cloud-storage-cost-modeling/
-├── data/
-│   ├── r2_pricing.csv
-│   └── business_scenarios.csv
-├── docs/
-│   ├── cloud_storage_model.mwb
-│   ├── project_workflow.mmd
-│   └── runbook.md
-├── figures/
-├── sql/
-├── src/
-│   ├── database.py
-│   ├── load_pricing.py
-│   ├── load_scenarios.py
-│   ├── models.py
-│   ├── generate_projections.py
-│   └── visualize_models.py
-├── tests/
-│   └── test_models.py
-├── .env.example
-├── .gitignore
-├── requirements.txt
-└── README.md
+Python 3.13 uses `Decimal` to round each charge to six places before summing. MySQL Connector/Python binds input values, and `python-dotenv` loads local connection settings. **40 offline tests using unittest** cover financial regressions, input validation, projection consistency, mocked transactions and figure generation. Live MySQL checks are separate.
+
+## Quick start
+
+From the repository root in Windows PowerShell, run the offline suite without configuring MySQL.
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-## Mathematical Validation
+To reproduce the database analysis and charts, follow the [execution runbook](docs/runbook.md).
 
-Nine automated unit tests validate the seven mathematical
-functions, including numerical results, piecewise boundaries,
-operation billing, and logarithmic break-even calculations.
+## Explore the repository
 
-Run the tests from the repository root:
+| Path | Contents |
+|---|---|
+| [data/](data/) | Pricing snapshot and hypothetical business scenarios |
+| [src/](src/) | CSV validation, loaders, models, projections and plotting |
+| [sql/](sql/) | Five setup scripts and two analysis scripts |
+| [tests/](tests/) | Five test modules and shared CSV fixtures |
+| [figures/](figures/) | Six analytical figures, workflow and database diagram |
+| [docs/](docs/) | [Methodology and detailed results](docs/methodology.md), [architecture and data dictionary](docs/architecture.md), runbook and diagram sources |
 
-```bash
-python -m unittest discover -s tests -v
-```
+## Scope and origin
 
-## Reproducibility
+This case study holds pricing, growth and usage assumptions constant. It excludes migration, early deletion charges, taxes and additional services. The results are modeled costs for hypothetical workloads. They do not represent customer invoices or realized savings.
 
-For complete setup and execution instructions, see the
-[Project Execution Runbook](docs/runbook.md).
+The [pricing CSV](data/r2_pricing.csv) is a modeled snapshot based on [Cloudflare R2 pricing documentation](https://developers.cloudflare.com/r2/pricing/). Rates may have changed.
 
-The project uses reusable Python functions, structured CSV
-inputs, parameterized SQL statements, and transactional
-database loading.
-
-Dependencies are recorded in `requirements.txt`.
-
-Database credentials must be configured locally using
-`.env.example` as a template. Actual credentials are excluded
-from version control.
-
-## Limitations
-
-- Business data and growth assumptions are fictional.
-- Pricing and retrieval rates remain constant throughout the model.
-- Storage and retrieval billing-unit rounding is excluded.
-- Early deletion fees, taxes, and additional services are excluded.
-- The model compares fixed storage alternatives without migration.
-
-The results represent mathematical projections rather than
-actual Cloudflare invoices.
-
-## Data Source
-
-Cloudflare R2 Pricing Documentation:
-
-https://developers.cloudflare.com/r2/pricing/
-
-## Author
-
-**Cristhian Guido Lorentzen Burgos**
-
-Honors Independent Study Project  
-MAC 1105 - College Algebra  
-Santa Fe College  
-Fall 2026
+**Cristhian Guido Lorentzen Burgos** developed the original case study as a Fall 2026 Honors Contract for MAC 1105, College Algebra, at Santa Fe College.

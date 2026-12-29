@@ -1,0 +1,37 @@
+erDiagram
+    storage_pricing ||--o{ monthly_projections : prices
+    business_scenarios ||--o{ monthly_projections : defines
+    storage_pricing {
+        VARCHAR storage_class PK "VARCHAR(30)"
+        DECIMAL storage_rate_per_gb_month "DECIMAL(10,4)"
+        DECIMAL class_a_rate_per_million "DECIMAL(10,4)"
+        DECIMAL class_b_rate_per_million "DECIMAL(10,4)"
+        DECIMAL retrieval_rate_per_gb "DECIMAL(10,4)"
+        DECIMAL egress_rate_per_gb "DECIMAL(10,4)"
+        INT free_storage_gb_month "INT UNSIGNED"
+        INT free_class_a_requests "INT UNSIGNED"
+        INT free_class_b_requests "INT UNSIGNED"
+        INT min_storage_days "INT UNSIGNED"
+    }
+    business_scenarios {
+        INT scenario_id PK "INT UNSIGNED AUTO_INCREMENT"
+        VARCHAR scenario_name UK "VARCHAR(50)"
+        DECIMAL initial_storage_gb "DECIMAL(12,4)"
+        DECIMAL monthly_growth_rate "DECIMAL(8,6)"
+        INT projection_months "INT UNSIGNED"
+        DECIMAL retrieval_rate "DECIMAL(8,6)"
+        INT class_a_requests "INT UNSIGNED"
+        INT class_b_requests "INT UNSIGNED"
+    }
+    monthly_projections {
+        INT scenario_id PK, FK "INT UNSIGNED"
+        VARCHAR storage_class PK, FK "VARCHAR(30)"
+        INT month_number PK "INT UNSIGNED"
+        DECIMAL storage_volume_gb "DECIMAL(18,6)"
+        DECIMAL retrieval_volume_gb "DECIMAL(18,6)"
+        DECIMAL storage_cost "DECIMAL(18,6)"
+        DECIMAL retrieval_cost "DECIMAL(18,6)"
+        DECIMAL class_a_cost "DECIMAL(18,6)"
+        DECIMAL class_b_cost "DECIMAL(18,6)"
+        DECIMAL total_monthly_cost "DECIMAL(18,6)"
+    }
